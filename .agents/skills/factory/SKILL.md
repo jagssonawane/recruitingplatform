@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory on GitHub issues. Use when the user types /factory run, /factory run <n>, or /factory followed by anything else (a question, feedback on a job, or a new feature). The session that runs it becomes the one orchestrator for every job.
+description: Coordinate the maritime software factory when explicitly requested with $factory run, $factory run <issue>, or $factory status.
 ---
 
 # Factory
@@ -13,22 +13,22 @@ moves. When a script refuses, its message says why. Fix the cause or stop and
 tell the user; never work around it.
 
 ```
-/factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
-/factory run <n>      run one issue now
-/factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
+$factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
+$factory run <n>      run one issue now
+$factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
 ```
 
 ## The pipeline
 
 ```
-intake (fable)     → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, posted as an issue comment
+intake (Sol)     → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, posted as an issue comment
 route (script)     → reviewers + models from risk/surfaces via config.json
 worktree           → factory/<job-id> from origin/<base>
-spec-writer (opus) → spec.md
-builder (opus)     → commits; the first push opens a draft PR "Closes #<n>"
+spec-writer (Astra) → spec.md
+builder (Astra)     → commits; the first push opens a draft PR "Closes #<n>"
 gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
 reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers
-approver (opus)    → APPROVE: sync origin/<base>, gate, gh pr merge
+approver (Astra)    → APPROVE: sync origin/<base>, gate, gh pr merge
                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
 ```
 
@@ -43,7 +43,7 @@ session). It stays the user's: you and the agents never change it except
 through the scripts. `factory/jobs/` is gitignored runtime state.
 
 ```
-<repo>/factory/config.json                     concurrency, rounds, labels, routing, prices
+<repo>/factory/config.json                     concurrency, rounds, labels, routing, models
 <repo>/factory/checks.sh                       the repo's checks; the gate runs it
 <repo>/factory/bin/job                         the only writer of job.json
 <repo>/factory/bin/gate                        runs checks.sh in a worktree → round-N/checks.md
@@ -66,12 +66,18 @@ agent and for the human, not for you. Your context has to last the whole run.
 
 ## Spawning agents
 
-Spawn every agent with the Agent tool, in the background, with
-`subagent_type` set to the agent's name. Pass `model` from `job.json`
-`agents` for the reviewers, and never for intake, spec-writer, builder or
-approver: their frontmatter sets it. Each agent replies with one line;
-you are notified when it finishes, and you advance that job then. While agents
-run, don't poll and don't wait: end your turn with a one-line status.
+Use Codex subagents with the project definitions in .codex/agents. The current
+session orchestrates. Read factory/config.json first. The orchestrator model is
+a CLI launch preference and does not change an existing session.
+Use factory-<role> for intake, spec-writer, builder, approver and surface reviewers.
+For code review use factory-reviewer-code-<risk> with risk from job.json intake.
+Match the TOML model against config.models for fixed roles or job.json
+agents.reviewers for routed roles. If custom agent types are unavailable,
+use a fresh isolated Codex subagent with the exact same model and role instructions
+from the corresponding TOML. Stop if the model or delegation is unavailable.
+Never substitute an unconfigured model. Respect available slots and queue work
+when full. Wait for completion and verify the output before advancing a job.
+Do not post, push, merge or modify issues unless authorized by the user.
 
 Every prompt starts with the job's header, built from `job.json`:
 
@@ -79,16 +85,14 @@ Every prompt starts with the job's header, built from `job.json`:
 Job: <id>. Job folder: <repo>/factory/jobs/<id>/. Main checkout: <repo>. Worktree: <worktree>. Branch: <branch>. Base: origin/<base>. Issue: #<issue>.
 ```
 
-`<header>` below means that line. Keep `Job folder: <path>/` exactly as shown:
-the job's cost is found by that string.
+`<header>` below means that line.
 
 Agents that open pages get ports. With `n` the job number (`004` → 4), the
 builder gets `5100 + 10n`, `reviewer-ux` `5101 + 10n` and `reviewer-ui`
 `5102 + 10n` (`ports` in `config.json`).
 
-Name the builder `builder-<id>`. Resume it with `SendMessage` to that name
-when this session spawned it; otherwise spawn a new `builder` with that name.
-Start every message to it with `<header>` too.
+Use a follow-up to the same builder for subsequent rounds when available.
+Otherwise start a fresh factory-builder with the header and round context.
 
 ## Advancing a job
 
@@ -126,9 +130,8 @@ gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
   `The gate failed: read round-<N-1>/checks.md and checks.log, fix it, push, and update build.md.`
   No reviewer runs on a failing build.
 
-**review.** Spawn every reviewer in `job.json` `agents.reviewers` **in one
-message**, so they run in parallel: `subagent_type` `reviewer-<r>`, model from
-the same map, prompt `<header> Review round <N>.` plus the port for `ux` and
+**review.** Dispatch the routed reviewers in parallel as capacity allows.
+Use prompt `<header> Review round <N>.` plus the port for `ux` and
 `ui`. **WAIT FOR ALL.** Each time one finishes, run
 `factory/bin/job sync <id>` so the dashboard fills in. When every reviewer has
 finished:
@@ -153,7 +156,7 @@ A job is finished for this run when it reaches `merged`, `rejected`,
 A person can merge a job's PR by hand at any stage. `factory/bin/job queue`
 then moves the job to `merged`; stop any agents still running for it.
 
-## /factory run
+## $factory run
 
 1. Run `factory/bin/job queue`. Each line is `action  issue  job  stage  note`:
    `resume` (pick it up from its stage), `new` (no job yet), `hold` (no free
@@ -182,15 +185,15 @@ the current round; `approve` respawns the approver; `merging` runs
 `factory/bin/job merge <id>`. A `needs-info` job the author has answered shows
 as `resume`: run `factory/bin/job advance <id> intake` and go to **intake**.
 
-## /factory run <n>
+## $factory run <n>
 
 Run one issue with the same steps. If `factory/bin/job queue` shows a job for
 it, resume that job; otherwise `factory/bin/job create <n>`. Finish with the
 summary line for that job.
 
-## /factory <anything>
+## $factory <anything>
 
-Anything else after `/factory` is the user talking to the factory. Work out
+Anything else after `$factory` is the user talking to the factory. Work out
 what they want and act on it. Every change of state still goes through the
 scripts. When it isn't clear which job they mean, or whether it's feedback or a
 new feature, ask.
@@ -229,7 +232,7 @@ new feature, ask.
 - **An answer to a `needs-info` question**: post their words on the issue with
   `gh issue comment <n> --body "<their answer>"`, then
   `factory/bin/job advance <id> intake` and go to **intake**.
-- **A new feature**: create the issue, then do **/factory run <n>** with the
+- **A new feature**: create the issue, then do **$factory run <n>** with the
   new number:
 
   ```bash

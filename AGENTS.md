@@ -1,12 +1,22 @@
 # Maritime recruitment
 
-The project is at specification and SQL schema stage. No application dependencies, environment files or development server exist yet. Use Git, Bash, Python 3.10+ with sqlite3, authenticated GitHub CLI and Claude Code 2.1.257 or newer. Use synthetic candidate records only.
+The project is at specification and SQL schema stage. No application dependencies, environment files or development server exist yet. Use Git, Bash, Python 3.11+ with sqlite3, authenticated GitHub CLI and Codex with subagents enabled. Use synthetic candidate records only.
 
 Run `bash factory/checks.sh` from the checkout root. This validates factory scripts and configuration and smoke-tests the draft SQLite schema when present. Add application lint, tests and build commands as the stack lands.
 
 ## Software factory
 
-In Claude Code, `/factory run` processes open GitHub issues labeled `factory` through intake, specification, build, gate, review and approval. Each job has one PR and may merge automatically. Push the installation to the default branch before use.
+### OpenAI model assignments
+
+Launch from the project root with `factory/bin/start-codex` to select the configured orchestrator. In an existing Codex session the active model coordinates. Invoke `$factory status` or `$factory run <issue>`. The latter processes a labeled GitHub issue and may push branches and merge approved PRs. Publish the factory on the default branch first.
+
+| Stage | Model |
+| --- | --- |
+| Orchestration, intake, medium-risk code and UX | gpt-6.2-sol |
+| Specification, build, approval, high-risk code and security | gpt-6.3-astra |
+| Low-risk code and UI | gpt-6-luna |
+
+Keep `factory/config.json` and `.codex/agents/*.toml` in sync. The project skill at `.agents/skills/factory/SKILL.md` dispatches roles using `factory/roles/`. The builder runs checks explicitly before the independent gate. Per-job costs are unavailable without attributable usage. Check Codex usage separately. These settings apply only to development.
 
 Only `factory/bin/job` writes job metadata in `factory/jobs/`. Exclude both that directory and the independent checkouts under `.worktrees/` from indexing and scans. For the dashboard run `python3 -m http.server 8000 --bind 127.0.0.1 --directory factory` and visit http://127.0.0.1:8000/dashboard.html.
 
